@@ -5,8 +5,13 @@ from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 
 from app import storage
+from app.models.entry import Entry
 from app.models.nudge import InAppNudge, NudgeCta
-from app.services.nudges import apply_in_app_policy_guardrails
+from app.services.nudges import (
+    apply_in_app_policy_guardrails,
+    calculate_rich_entry_ratio,
+    is_below_depth_guardrail,
+)
 
 class TestInAppNudge:
     def test_returns_empty_nudge_when_user_has_no_entries(self, client: TestClient):
@@ -253,3 +258,174 @@ class TestOutboundNudge:
         second = client.get("/api/nudges/outbound")
         assert second.status_code == 200
         assert second.json() == {"nudge": None}
+
+
+def _make_entry(
+    entry_id: str,
+    timestamp: datetime,
+    note: str | None = None,
+    tags: list[str] | None = None,
+) -> Entry:
+    return Entry(
+        id=entry_id,
+        mood=3,
+        energy=5,
+        note=note,
+        tags=tags or [],
+        timestamp=timestamp,
+    )
+
+
+class TestDepthProtection:
+    def test_rich_entry_ratio_is_zero_when_all_quick_check_ins(self):
+        now = datetime.now(timezone.utc)
+        entries = [
+            _make_entry("e1", now - timedelta(hours=1), note=None, tags=[]),
+            _make_entry("e2", now - timedelta(hours=2), note=None, tags=[]),
+            _make_entry("e3", now - timedelta(hours=3), note=None, tags=[]),
+        ]
+        assert calculate_rich_entry_ratio(entries, now=now) == 0.0
+
+    def test_rich_entry_ratio_is_one_when_all_entries_have_notes(self):
+        now = datetime.now(timezone.utc)
+        entries = [
+            _make_entry("e1", now - timedelta(hours=1), note="good day"),
+            _make_entry("e2", now - timedelta(hours=2), note="another note"),
+        ]
+        assert calculate_rich_entry_ratio(entries, now=now) == 1.0
+
+    def test_rich_entry_ratio_is_one_when_all_entries_have_tags(self):
+        now = datetime.now(timezone.utc)
+        entries = [
+            _make_entry("e1", now - timedelta(hours=1), tags=["exercise"]),
+            _make_entry("e2", now - timedelta(hours=2), tags=["sleep", "stress"]),
+        ]
+        assert calculate_rich_entry_ratio(entries, now=now) == 1.0
+
+    def test_rich_entry_ratio_is_correct_for_mixed_entries(self):
+        now = datetime.now(timezone.utc)
+        entries = [
+            _make_entry("e1", now - timedelta(hours=1), note="deep reflection"),
+            _make_entry("e2", now - timedelta(hours=2), note=None, tags=[]),
+            _make_entry("e3", now - timedelta(hours=3), note=None, tags=[]),
+            _make_entry("e4", now - timedelta(hours=4), note=None, tags=[]),
+        ]
+        assert calculate_rich_entry_ratio(entries, now=now) == 0.25
+
+    def test_rich_entry_ratio_ignores_entries_older_than_seven_days(self):
+        now = datetime.now(timezone.utc)
+        entries = [
+            _make_entry("e1", now - timedelta(days=8), note="old rich entry"),
+            _make_entry("e2", now - timedelta(hours=1), note=None, tags=[]),
+        ]
+        assert calculate_rich_entry_ratio(entries, now=now) == 0.0
+
+    def test_is_below_depth_guardrail_true_when_ratio_below_40pct(self):
+        now = datetime.now(timezone.utc)
+        entries = [
+            _make_entry("e1", now - timedelta(hours=1), note="rich"),
+            _make_entry("e2", now - timedelta(hours=2), note=None, tags=[]),
+            _make_entry("e3", now - timedelta(hours=3), note=None, tags=[]),
+            _make_entry("e4", now - timedelta(hours=4), note=None, tags=[]),
+            _make_entry("e5", now - timedelta(hours=5), note=None, tags=[]),
+        ]
+        assert is_below_depth_guardrail(entries, now=now) is True
+
+    def test_is_below_depth_guardrail_false_when_ratio_at_or_above_40pct(self):
+        now = datetime.now(timezone.utc)
+        entries = [
+            _make_entry("e1", now - timedelta(hours=1), note="rich"),
+            _make_entry("e2", now - timedelta(hours=2), note="also rich"),
+            _make_entry("e3", now - timedelta(hours=3), note=None, tags=[]),
+            _make_entry("e4", now - timedelta(hours=4), note=None, tags=[]),
+            _make_entry("e5", now - timedelta(hours=5), note=None, tags=[]),
+        ]
+        assert is_below_depth_guardrail(entries, now=now) is False
+
+    def test_returns_depth_protection_nudge_when_depth_below_guardrail(
+        self, client: TestClient
+    ):
+        # Establish user outside habit window (first entry > 7 days ago)
+        old_resp = client.post(
+            "/api/entries",
+            json={"mood": 3, "energy": 5, "note": "", "tags": []},
+        )
+        old_id = old_resp.json()["id"]
+
+        # Recent quick check-in within 7 days (no note, no tags) — only 2 entries
+        # total so early insight threshold (3 across 2 days) is not reached
+        recent_resp = client.post(
+            "/api/entries",
+            json={"mood": 3, "energy": 5, "note": "", "tags": []},
+        )
+        recent_id = recent_resp.json()["id"]
+
+        now = datetime.now(timezone.utc)
+        raw = storage._read_all()
+        for entry in raw:
+            if entry["id"] == old_id:
+                entry["timestamp"] = (now - timedelta(days=10)).isoformat()
+            elif entry["id"] == recent_id:
+                entry["timestamp"] = (now - timedelta(hours=2)).isoformat()
+        storage._write_all(raw)
+
+        resp = client.get("/api/nudges/in-app")
+        assert resp.status_code == 200
+        nudge = resp.json()["nudge"]
+        assert nudge is not None
+        assert nudge["id"].startswith("in-app-depth-prompt-")
+        assert "note" in nudge["message"].lower() or "tag" in nudge["message"].lower()
+
+    def test_depth_protection_not_triggered_inside_habit_day_window(
+        self, client: TestClient
+    ):
+        resp = client.post(
+            "/api/entries",
+            json={"mood": 3, "energy": 5, "note": "", "tags": []},
+        )
+        entry_id = resp.json()["id"]
+
+        raw = storage._read_all()
+        for entry in raw:
+            if entry["id"] == entry_id:
+                entry["timestamp"] = (
+                    datetime.now(timezone.utc) - timedelta(days=2, hours=1)
+                ).isoformat()
+        storage._write_all(raw)
+
+        resp = client.get("/api/nudges/in-app")
+        assert resp.status_code == 200
+        nudge = resp.json()["nudge"]
+        assert nudge is not None
+        assert nudge["id"].startswith("in-app-habit-day-")
+
+    def test_depth_protection_not_triggered_when_early_insight_qualifies(
+        self, client: TestClient
+    ):
+        created_ids: list[str] = []
+        for i in range(3):
+            resp = client.post(
+                "/api/entries",
+                json={"mood": 4, "energy": 6, "note": "", "tags": []},
+            )
+            created_ids.append(resp.json()["id"])
+
+        now = datetime.now(timezone.utc)
+        raw = storage._read_all()
+        timestamps = [
+            now - timedelta(hours=1),
+            now - timedelta(days=1, hours=2),
+            now - timedelta(days=1, hours=5),
+        ]
+        for idx, entry_id in enumerate(created_ids):
+            for entry in raw:
+                if entry["id"] == entry_id:
+                    entry["timestamp"] = timestamps[idx].isoformat()
+                    break
+        storage._write_all(raw)
+
+        resp = client.get("/api/nudges/in-app")
+        assert resp.status_code == 200
+        nudge = resp.json()["nudge"]
+        assert nudge is not None
+        assert nudge["id"] == "in-app-early-insight"

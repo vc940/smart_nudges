@@ -151,9 +151,38 @@ describe("Dashboard", () => {
     });
   });
 
-  it("renders recovery framing marker for policy-compliant nudges", async () => {
+  it("renders depth-protection marker for depth-prompt nudges", async () => {
     mockInAppNudge.mockResolvedValue({
       nudge: {
+        id: "in-app-depth-prompt-casual",
+        channel: "in_app",
+        segment: "casual",
+        title: "Richer entries unlock better insights",
+        message: "Even a short note transforms a check-in into a useful insight.",
+        cta: { label: "Add a note to your next check-in", path: "/log" },
+        generated_at: "2026-06-10T00:00:00Z",
+      },
+    });
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByText("Depth protection")).toBeInTheDocument();
+      expect(
+        screen.getByText("Richer entries unlock better insights")
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Even a short note transforms a check-in into a useful insight."
+        )
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Add a note to your next check-in" })
+      ).toHaveAttribute("href", "/log");
+    });
+  });
+
+  it("renders recovery framing marker for policy-compliant nudges", async () => {    mockInAppNudge.mockResolvedValue({      nudge: {
         id: "in-app-casual-consistency",
         channel: "in_app",
         segment: "casual",

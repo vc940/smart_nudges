@@ -17,6 +17,7 @@ _UNSAFE_FRAGMENTS = (
     "should have",
     "behind",
 )
+_DEPTH_GUARDRAIL = 0.4  # target at least 40% weekly rich entries
 
 
 def qualifies_for_early_insight(entries: list[Entry]) -> bool:
@@ -57,6 +58,45 @@ def classify_behavior_segment(
         return "engaged"
 
     return "casual"
+
+
+def is_rich_entry(entry: Entry) -> bool:
+    """An entry is 'rich' if it has a non-empty note or at least one tag."""
+    return bool(entry.note and entry.note.strip()) or len(entry.tags) > 0
+
+
+def calculate_rich_entry_ratio(entries: list[Entry], now: datetime | None = None) -> float:
+    """Calculate ratio of rich entries in the past 7 days. Returns 0.0 if no recent entries."""
+    if now is None:
+        now = datetime.now(timezone.utc)
+
+    window_start = now - timedelta(days=7)
+    recent_entries = [e for e in entries if e.timestamp >= window_start]
+
+    if not recent_entries:
+        return 0.0
+
+    rich_count = sum(1 for e in recent_entries if is_rich_entry(e))
+    return rich_count / len(recent_entries)
+
+
+def is_below_depth_guardrail(entries: list[Entry], now: datetime | None = None) -> bool:
+    """True when weekly rich-entry ratio drops below the 40% target.
+
+    Returns False when there are no entries in the past 7 days — an absence of recent
+    data is not the same as poor-quality data and should not trigger depth prompts.
+    """
+    if not entries:
+        return False
+    if now is None:
+        now = datetime.now(timezone.utc)
+    window_start = now - timedelta(days=7)
+    recent_entries = [e for e in entries if e.timestamp >= window_start]
+    if not recent_entries:
+        return False
+    rich_count = sum(1 for e in recent_entries if is_rich_entry(e))
+    ratio = rich_count / len(recent_entries)
+    return ratio < _DEPTH_GUARDRAIL
 
 
 def build_early_insight_nudge(
@@ -120,6 +160,30 @@ def build_day_one_to_seven_habit_nudge(
     )
 
 
+def build_depth_protection_nudge(
+    segment: BehaviorSegment, now: datetime | None = None
+) -> InAppNudge:
+    """Build a nudge that encourages richer entries when depth guardrail is breached."""
+    if now is None:
+        now = datetime.now(timezone.utc)
+
+    messages: dict[str, str] = {
+        "engaged": "Add a little context today — your patterns get sharper when you include a note or tag.",
+        "casual": "Even a short note transforms a check-in into a useful insight.",
+        "lapsing": "One check-in with a note gives you richer feedback to build on.",
+    }
+
+    return InAppNudge(
+        id=f"in-app-depth-prompt-{segment}",
+        channel="in_app",
+        segment=segment,
+        title="Richer entries unlock better insights",
+        message=messages[segment],
+        cta=NudgeCta(label="Add a note to your next check-in", path="/log"),
+        generated_at=now,
+    )
+
+
 def build_in_app_nudge(segment: BehaviorSegment, now: datetime | None = None) -> InAppNudge:
     if now is None:
         now = datetime.now(timezone.utc)
@@ -168,6 +232,9 @@ def choose_in_app_nudge(entries: list[Entry], now: datetime | None = None) -> In
     habit_day = get_habit_window_day(entries, now=now)
     if habit_day is not None:
         return build_day_one_to_seven_habit_nudge(segment, day_number=habit_day, now=now)
+
+    if is_below_depth_guardrail(entries, now=now):
+        return build_depth_protection_nudge(segment, now=now)
 
     return build_in_app_nudge(segment, now=now)
 
