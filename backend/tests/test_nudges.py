@@ -1,6 +1,7 @@
 """Tests for smart nudge contract endpoint."""
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -10,7 +11,10 @@ from app.models.nudge import InAppNudge, NudgeCta
 from app.services.nudges import (
     apply_in_app_policy_guardrails,
     calculate_rich_entry_ratio,
+    choose_in_app_nudge,
+    classify_behavior_segment,
     is_below_depth_guardrail,
+    should_fire_surprise_reward,
 )
 
 class TestInAppNudge:
@@ -111,7 +115,9 @@ class TestInAppNudge:
                     break
         storage._write_all(raw)
 
-        resp = client.get("/api/nudges/in-app")
+        # Pin random above the surprise-reward rate so fixed habit nudge always fires.
+        with patch("app.services.nudges.random.random", return_value=0.5):
+            resp = client.get("/api/nudges/in-app")
         assert resp.status_code == 200
         nudge = resp.json()["nudge"]
         assert nudge is not None
@@ -429,3 +435,105 @@ class TestDepthProtection:
         nudge = resp.json()["nudge"]
         assert nudge is not None
         assert nudge["id"] == "in-app-early-insight"
+
+
+class TestSurpriseInsightReward:
+    def test_should_not_fire_when_below_min_entry_threshold(self):
+        now = datetime.now(timezone.utc)
+        entries = [_make_entry("e1", now - timedelta(hours=1))]
+        assert should_fire_surprise_reward(entries, now=now, rand_val=0.1) is False
+
+    def test_should_not_fire_outside_habit_window(self):
+        now = datetime.now(timezone.utc)
+        entries = [
+            _make_entry("e1", now - timedelta(days=10)),
+            _make_entry("e2", now - timedelta(days=1)),
+        ]
+        assert should_fire_surprise_reward(entries, now=now, rand_val=0.1) is False
+
+    def test_should_fire_when_eligible_and_rand_below_rate(self):
+        now = datetime.now(timezone.utc)
+        entries = [
+            _make_entry("e1", now - timedelta(hours=1)),
+            _make_entry("e2", now - timedelta(hours=2)),
+        ]
+        assert should_fire_surprise_reward(entries, now=now, rand_val=0.1) is True
+
+    def test_should_not_fire_when_rand_at_or_above_rate(self):
+        now = datetime.now(timezone.utc)
+        entries = [
+            _make_entry("e1", now - timedelta(hours=1)),
+            _make_entry("e2", now - timedelta(hours=2)),
+        ]
+        assert should_fire_surprise_reward(entries, now=now, rand_val=0.5) is False
+
+    def test_choose_returns_surprise_insight_in_habit_window_when_rand_fires(self):
+        now = datetime.now(timezone.utc)
+        entries = [
+            _make_entry("e1", now - timedelta(hours=1)),
+            _make_entry("e2", now - timedelta(hours=2)),
+        ]
+        nudge = choose_in_app_nudge(entries, now=now, surprise_rand_val=0.1)
+        assert nudge.id == "in-app-surprise-insight"
+        assert nudge.title == "Surprise: an early insight just unlocked"
+        assert nudge.cta.path == "/insights"
+
+    def test_choose_returns_habit_nudge_when_surprise_does_not_fire(self):
+        now = datetime.now(timezone.utc)
+        entries = [
+            _make_entry("e1", now - timedelta(hours=1)),
+            _make_entry("e2", now - timedelta(hours=2)),
+        ]
+        nudge = choose_in_app_nudge(entries, now=now, surprise_rand_val=0.5)
+        assert nudge.id.startswith("in-app-habit-day-")
+
+    def test_early_insight_takes_priority_over_surprise_reward(self):
+        """Early insight fires first when user qualifies; surprise reward never competes."""
+        now = datetime.now(timezone.utc)
+        entries = [
+            _make_entry("e1", now - timedelta(hours=1)),
+            _make_entry("e2", now - timedelta(days=1, hours=2)),
+            _make_entry("e3", now - timedelta(days=1, hours=5)),
+        ]
+        # qualifies_for_early_insight = True (3 entries across 2 days) — takes priority
+        nudge = choose_in_app_nudge(entries, now=now, surprise_rand_val=0.1)
+        assert nudge.id == "in-app-early-insight"
+
+    def test_surprise_nudge_uses_segment_specific_copy(self):
+        now = datetime.now(timezone.utc)
+        engaged_entries = [
+            _make_entry("e1", now - timedelta(hours=1)),
+            _make_entry("e2", now - timedelta(hours=2)),
+            _make_entry("e3", now - timedelta(hours=3)),
+        ]
+        nudge = choose_in_app_nudge(engaged_entries, now=now, surprise_rand_val=0.1)
+        assert nudge.id == "in-app-surprise-insight"
+        assert nudge.segment == classify_behavior_segment(engaged_entries, now=now)
+
+    def test_http_endpoint_returns_surprise_nudge_when_rand_fires(self, client: TestClient):
+        client.post("/api/entries", json={"mood": 3, "energy": 5, "note": "", "tags": []})
+        client.post("/api/entries", json={"mood": 4, "energy": 6, "note": "", "tags": []})
+
+        with patch("app.services.nudges.random.random", return_value=0.1):
+            resp = client.get("/api/nudges/in-app")
+
+        assert resp.status_code == 200
+        nudge = resp.json()["nudge"]
+        assert nudge is not None
+        assert nudge["id"] == "in-app-surprise-insight"
+        assert nudge["title"] == "Surprise: an early insight just unlocked"
+        assert nudge["cta"]["path"] == "/insights"
+
+    def test_http_endpoint_returns_habit_nudge_when_surprise_does_not_fire(
+        self, client: TestClient
+    ):
+        client.post("/api/entries", json={"mood": 3, "energy": 5, "note": "", "tags": []})
+        client.post("/api/entries", json={"mood": 4, "energy": 6, "note": "", "tags": []})
+
+        with patch("app.services.nudges.random.random", return_value=0.5):
+            resp = client.get("/api/nudges/in-app")
+
+        assert resp.status_code == 200
+        nudge = resp.json()["nudge"]
+        assert nudge is not None
+        assert nudge["id"].startswith("in-app-habit-day-")

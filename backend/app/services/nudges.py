@@ -1,5 +1,6 @@
 """Behavior segmentation and in-app nudge selection."""
 
+import random
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
@@ -18,6 +19,8 @@ _UNSAFE_FRAGMENTS = (
     "behind",
 )
 _DEPTH_GUARDRAIL = 0.4  # target at least 40% weekly rich entries
+_SURPRISE_REWARD_RATE = 0.20  # 20% variable reinforcement rate
+_SURPRISE_REWARD_MIN_ENTRIES = 2  # minimum entries required to fire surprise reward
 
 
 def qualifies_for_early_insight(entries: list[Entry]) -> bool:
@@ -221,7 +224,55 @@ def build_in_app_nudge(segment: BehaviorSegment, now: datetime | None = None) ->
     )
 
 
-def choose_in_app_nudge(entries: list[Entry], now: datetime | None = None) -> InAppNudge:
+def should_fire_surprise_reward(
+    entries: list[Entry],
+    now: datetime | None = None,
+    rand_val: float | None = None,
+) -> bool:
+    """Return True when a variable surprise insight reward should fire during Day 1–7.
+
+    Conditions (all must hold):
+    - At least 2 entries exist (minimum data threshold for any insight).
+    - User is inside the Day 1–7 habit window.
+    - Probabilistic gate fires (~20% of the time).
+    """
+    if len(entries) < _SURPRISE_REWARD_MIN_ENTRIES:
+        return False
+    if get_habit_window_day(entries, now=now) is None:
+        return False
+    actual_rand = rand_val if rand_val is not None else random.random()
+    return actual_rand < _SURPRISE_REWARD_RATE
+
+
+def build_surprise_insight_nudge(
+    segment: BehaviorSegment, now: datetime | None = None
+) -> InAppNudge:
+    """Build an occasional surprise insight reward nudge shown during Day 1–7."""
+    if now is None:
+        now = datetime.now(timezone.utc)
+
+    messages: dict[str, str] = {
+        "engaged": "You're logging consistently — an early pattern is already emerging across your check-ins.",
+        "casual": "Even a few check-ins are enough to spot an early trend. Keep going!",
+        "lapsing": "You came back — that counts. A couple more logs will reveal your first real pattern.",
+    }
+
+    return InAppNudge(
+        id="in-app-surprise-insight",
+        channel="in_app",
+        segment=segment,
+        title="Surprise: an early insight just unlocked",
+        message=messages[segment],
+        cta=NudgeCta(label="See your trend", path="/insights"),
+        generated_at=now,
+    )
+
+
+def choose_in_app_nudge(
+    entries: list[Entry],
+    now: datetime | None = None,
+    surprise_rand_val: float | None = None,
+) -> InAppNudge:
     if now is None:
         now = datetime.now(timezone.utc)
 
@@ -231,6 +282,8 @@ def choose_in_app_nudge(entries: list[Entry], now: datetime | None = None) -> In
 
     habit_day = get_habit_window_day(entries, now=now)
     if habit_day is not None:
+        if should_fire_surprise_reward(entries, now=now, rand_val=surprise_rand_val):
+            return build_surprise_insight_nudge(segment, now=now)
         return build_day_one_to_seven_habit_nudge(segment, day_number=habit_day, now=now)
 
     if is_below_depth_guardrail(entries, now=now):

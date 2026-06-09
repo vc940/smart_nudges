@@ -151,8 +151,7 @@ describe("Dashboard", () => {
     });
   });
 
-  it("renders depth-protection marker for depth-prompt nudges", async () => {
-    mockInAppNudge.mockResolvedValue({
+  it("renders depth-protection marker for depth-prompt nudges", async () => {    mockInAppNudge.mockResolvedValue({
       nudge: {
         id: "in-app-depth-prompt-casual",
         channel: "in_app",
@@ -199,6 +198,38 @@ describe("Dashboard", () => {
     await waitFor(() => {
       expect(screen.getByText("Recovery framing")).toBeInTheDocument();
       expect(screen.getByText("Keep your rhythm warm")).toBeInTheDocument();
+    });
+  });
+
+  it("renders surprise-insight marker for surprise reward nudges", async () => {
+    mockInAppNudge.mockResolvedValue({
+      nudge: {
+        id: "in-app-surprise-insight",
+        channel: "in_app",
+        segment: "casual",
+        title: "Surprise: an early insight just unlocked",
+        message: "Even a few check-ins are enough to spot an early trend. Keep going!",
+        cta: { label: "See your trend", path: "/insights" },
+        generated_at: "2026-06-10T00:00:00Z",
+      },
+    });
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByText("Surprise insight")).toBeInTheDocument();
+      expect(
+        screen.getByText("Surprise: an early insight just unlocked")
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Even a few check-ins are enough to spot an early trend. Keep going!"
+        )
+      ).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "See your trend" })).toHaveAttribute(
+        "href",
+        "/insights"
+      );
     });
   });
 
