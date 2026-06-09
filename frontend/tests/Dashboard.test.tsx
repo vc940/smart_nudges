@@ -122,6 +122,35 @@ describe("Dashboard", () => {
     });
   });
 
+  it("renders week-one habit treatment for fixed-cadence nudges", async () => {
+    mockInAppNudge.mockResolvedValue({
+      nudge: {
+        id: "in-app-habit-day-5-lapsing",
+        channel: "in_app",
+        segment: "lapsing",
+        title: "Day 5: Keep your restart gentle",
+        message: "Fresh starts count. A tiny check-in helps you close week one.",
+        cta: { label: "Do a 60-second check-in", path: "/log" },
+        generated_at: "2026-06-10T00:00:00Z",
+      },
+    });
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByText("Week 1 habit prompt")).toBeInTheDocument();
+      expect(screen.getByText("Day 5: Keep your restart gentle")).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Fresh starts count. A tiny check-in helps you close week one."
+        )
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Do a 60-second check-in" })
+      ).toHaveAttribute("href", "/log");
+    });
+  });
+
   it("shows loading state initially", () => {
     mockInAppNudge.mockResolvedValue({ nudge: null });
     renderDashboard();

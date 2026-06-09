@@ -13,10 +13,25 @@ class TestInAppNudge:
         assert resp.json() == {"nudge": None}
 
     def test_returns_casual_nudge_for_recent_light_activity(self, client: TestClient):
-        client.post(
+        first_resp = client.post(
             "/api/entries",
             json={"mood": 2, "energy": 3, "note": "A rough afternoon", "tags": ["stress"]},
         )
+        second_resp = client.post(
+            "/api/entries",
+            json={"mood": 3, "energy": 5, "note": "A second check-in", "tags": ["stress"]},
+        )
+
+        first_id = first_resp.json()["id"]
+        second_id = second_resp.json()["id"]
+        raw = storage._read_all()
+        now = datetime.now(timezone.utc)
+        for entry in raw:
+            if entry["id"] == first_id:
+                entry["timestamp"] = (now - timedelta(days=8, hours=1)).isoformat()
+            if entry["id"] == second_id:
+                entry["timestamp"] = (now - timedelta(days=1)).isoformat()
+        storage._write_all(raw)
 
         resp = client.get("/api/nudges/in-app")
         assert resp.status_code == 200
@@ -46,7 +61,7 @@ class TestInAppNudge:
         stale_id = create_resp.json()["id"]
 
         raw = storage._read_all()
-        stale_timestamp = datetime.now(timezone.utc) - timedelta(days=5)
+        stale_timestamp = datetime.now(timezone.utc) - timedelta(days=10)
         for entry in raw:
             if entry["id"] == stale_id:
                 entry["timestamp"] = stale_timestamp.isoformat()
@@ -93,7 +108,7 @@ class TestInAppNudge:
         assert resp.status_code == 200
         nudge = resp.json()["nudge"]
         assert nudge is not None
-        assert nudge["id"] == "in-app-checkin-reframe"
+        assert nudge["id"] == "in-app-habit-day-1-engaged"
         assert "insight" not in nudge["message"].lower()
 
     def test_returns_early_insight_only_after_three_logs_across_two_days(
@@ -133,3 +148,63 @@ class TestInAppNudge:
         assert nudge["id"] == "in-app-early-insight"
         assert nudge["segment"] == "engaged"
         assert "3 check-ins across 2 days" in nudge["message"]
+
+    def test_returns_day_one_habit_nudge_for_new_user_below_insight_threshold(
+        self, client: TestClient
+    ):
+        client.post(
+            "/api/entries",
+            json={"mood": 4, "energy": 5, "note": "first check-in", "tags": ["stress"]},
+        )
+
+        resp = client.get("/api/nudges/in-app")
+        assert resp.status_code == 200
+        nudge = resp.json()["nudge"]
+        assert nudge is not None
+        assert nudge["id"] == "in-app-habit-day-1-casual"
+        assert nudge["segment"] == "casual"
+        assert "Day 1" in nudge["title"]
+
+    def test_returns_day_five_habit_nudge_for_lapsing_first_week_user(
+        self, client: TestClient
+    ):
+        create_resp = client.post(
+            "/api/entries",
+            json={"mood": 3, "energy": 4, "note": "starting point", "tags": ["stress"]},
+        )
+        entry_id = create_resp.json()["id"]
+
+        raw = storage._read_all()
+        day_five = datetime.now(timezone.utc) - timedelta(days=4, hours=2)
+        for entry in raw:
+            if entry["id"] == entry_id:
+                entry["timestamp"] = day_five.isoformat()
+        storage._write_all(raw)
+
+        resp = client.get("/api/nudges/in-app")
+        assert resp.status_code == 200
+        nudge = resp.json()["nudge"]
+        assert nudge is not None
+        assert nudge["id"] == "in-app-habit-day-5-lapsing"
+        assert nudge["segment"] == "lapsing"
+        assert "Day 5" in nudge["title"]
+
+    def test_returns_non_habit_nudge_after_day_seven_window(self, client: TestClient):
+        create_resp = client.post(
+            "/api/entries",
+            json={"mood": 3, "energy": 4, "note": "older user", "tags": ["stress"]},
+        )
+        entry_id = create_resp.json()["id"]
+
+        raw = storage._read_all()
+        day_eight = datetime.now(timezone.utc) - timedelta(days=7, hours=1)
+        for entry in raw:
+            if entry["id"] == entry_id:
+                entry["timestamp"] = day_eight.isoformat()
+        storage._write_all(raw)
+
+        resp = client.get("/api/nudges/in-app")
+        assert resp.status_code == 200
+        nudge = resp.json()["nudge"]
+        assert nudge is not None
+        assert nudge["id"] == "in-app-lapsing-restart"

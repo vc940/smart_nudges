@@ -58,6 +58,7 @@ export default function Dashboard() {
         ) / 10
       : null;
   const isEarlyInsightNudge = nudge?.id === "in-app-early-insight";
+  const isWeekOneHabitNudge = nudge?.id.startsWith("in-app-habit-day-") ?? false;
 
   return (
     <div className="space-y-6">
@@ -74,6 +75,11 @@ export default function Dashboard() {
           {isEarlyInsightNudge ? (
             <p className="text-xs font-semibold uppercase tracking-wide text-pulse-700">
               Mini insight
+            </p>
+          ) : null}
+          {isWeekOneHabitNudge ? (
+            <p className="text-xs font-semibold uppercase tracking-wide text-pulse-700">
+              Week 1 habit prompt
             </p>
           ) : null}
           <p className="text-sm font-semibold text-pulse-900">{nudge.title}</p>

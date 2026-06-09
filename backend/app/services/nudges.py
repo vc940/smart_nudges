@@ -17,6 +17,20 @@ def qualifies_for_early_insight(entries: list[Entry]) -> bool:
     return len(unique_days) >= 2
 
 
+def get_habit_window_day(entries: list[Entry], now: datetime | None = None) -> int | None:
+    if not entries:
+        return None
+
+    if now is None:
+        now = datetime.now(timezone.utc)
+
+    first_entry_timestamp = min(entry.timestamp for entry in entries)
+    day_number = (now.date() - first_entry_timestamp.date()).days + 1
+    if day_number < 1 or day_number > 7:
+        return None
+    return day_number
+
+
 def classify_behavior_segment(
     entries: list[Entry], now: datetime | None = None
 ) -> BehaviorSegment:
@@ -48,6 +62,50 @@ def build_early_insight_nudge(
         title="Early pattern spotted",
         message="You already have 3 check-ins across 2 days—nice momentum to build on.",
         cta=NudgeCta(label="See your trend", path="/insights"),
+        generated_at=now,
+    )
+
+
+def build_day_one_to_seven_habit_nudge(
+    segment: BehaviorSegment, day_number: int, now: datetime | None = None
+) -> InAppNudge:
+    if now is None:
+        now = datetime.now(timezone.utc)
+
+    day_titles = {
+        1: "Day 1: Start your habit loop",
+        2: "Day 2: Keep your streak gentle",
+        3: "Day 3: Stay in rhythm",
+        4: "Day 4: Halfway through week one",
+        5: "Day 5: Keep your restart gentle",
+        6: "Day 6: One small check-in helps",
+        7: "Day 7: Finish week one strong",
+    }
+    day_prompts = {
+        1: "A second quick log today makes tomorrow easier.",
+        2: "A 60-second reflection keeps momentum alive.",
+        3: "A quick check-in now protects your early consistency.",
+        4: "You are building a repeatable routine one log at a time.",
+        5: "A tiny check-in helps you close week one.",
+        6: "Even one line today keeps your habit warm.",
+        7: "Mark the end of week one with one final short entry.",
+    }
+    segment_lead = {
+        "engaged": "You're showing up consistently.",
+        "casual": "Small steps still count.",
+        "lapsing": "Fresh starts count.",
+    }
+    cta_label = (
+        "Log today's check-in" if day_number <= 3 else "Do a 60-second check-in"
+    )
+
+    return InAppNudge(
+        id=f"in-app-habit-day-{day_number}-{segment}",
+        channel="in_app",
+        segment=segment,
+        title=day_titles[day_number],
+        message=f"{segment_lead[segment]} {day_prompts[day_number]}",
+        cta=NudgeCta(label=cta_label, path="/log"),
         generated_at=now,
     )
 
