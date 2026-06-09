@@ -1,10 +1,9 @@
 """Routes that expose Smart Nudge payloads."""
 
-from datetime import datetime, timezone
-
 from fastapi import APIRouter
 
-from ..models.nudge import InAppNudge, InAppNudgeResponse, NudgeCta
+from ..models.nudge import InAppNudgeResponse
+from ..services.nudges import build_in_app_nudge, classify_behavior_segment
 from ..storage import list_entries
 
 router = APIRouter()
@@ -16,13 +15,5 @@ def get_in_app_nudge() -> InAppNudgeResponse:
     if not entries:
         return InAppNudgeResponse(nudge=None)
 
-    return InAppNudgeResponse(
-        nudge=InAppNudge(
-            id="in-app-checkin-reframe",
-            channel="in_app",
-            title="Quick reset",
-            message="One small reflection can shift your next hour.",
-            cta=NudgeCta(label="Log again", path="/log"),
-            generated_at=datetime.now(timezone.utc),
-        )
-    )
+    segment = classify_behavior_segment(entries)
+    return InAppNudgeResponse(nudge=build_in_app_nudge(segment))

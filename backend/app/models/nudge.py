@@ -14,6 +14,7 @@ class NudgeCta(BaseModel):
 class InAppNudge(BaseModel):
     id: str
     channel: Literal["in_app"]
+    segment: Literal["engaged", "casual", "lapsing"]
     title: str
     message: str
     cta: NudgeCta

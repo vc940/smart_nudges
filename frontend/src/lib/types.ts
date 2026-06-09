@@ -42,6 +42,7 @@ export interface TagsResponse {
 export interface InAppNudge {
   id: string;
   channel: "in_app";
+  segment: "engaged" | "casual" | "lapsing";
   title: string;
   message: string;
   cta: {

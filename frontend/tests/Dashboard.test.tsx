@@ -32,10 +32,11 @@ describe("Dashboard", () => {
   it("renders an in-app nudge banner when payload is present", async () => {
     mockInAppNudge.mockResolvedValue({
       nudge: {
-        id: "in-app-checkin-reframe",
+        id: "in-app-casual-consistency",
         channel: "in_app",
-        title: "Quick reset",
-        message: "One small reflection can shift your next hour.",
+        segment: "casual",
+        title: "Keep your rhythm warm",
+        message: "A 60-second check-in today makes tomorrow easier.",
         cta: { label: "Log again", path: "/log" },
         generated_at: "2026-06-10T00:00:00Z",
       },
@@ -44,9 +45,9 @@ describe("Dashboard", () => {
     renderDashboard();
 
     await waitFor(() => {
-      expect(screen.getByText("Quick reset")).toBeInTheDocument();
+      expect(screen.getByText("Keep your rhythm warm")).toBeInTheDocument();
       expect(
-        screen.getByText("One small reflection can shift your next hour.")
+        screen.getByText("A 60-second check-in today makes tomorrow easier.")
       ).toBeInTheDocument();
       expect(screen.getByRole("link", { name: "Log again" })).toHaveAttribute(
         "href",
@@ -64,7 +65,31 @@ describe("Dashboard", () => {
       expect(screen.getByText("Dashboard")).toBeInTheDocument();
     });
 
-    expect(screen.queryByText("Quick reset")).not.toBeInTheDocument();
+    expect(screen.queryByText("Keep your rhythm warm")).not.toBeInTheDocument();
+  });
+
+  it("renders a different in-app nudge outcome for lapsing users", async () => {
+    mockInAppNudge.mockResolvedValue({
+      nudge: {
+        id: "in-app-lapsing-restart",
+        channel: "in_app",
+        segment: "lapsing",
+        title: "Welcome back, no pressure",
+        message: "Even one line is a win today.",
+        cta: { label: "Start a quick check-in", path: "/log" },
+        generated_at: "2026-06-10T00:00:00Z",
+      },
+    });
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByText("Welcome back, no pressure")).toBeInTheDocument();
+      expect(screen.getByText("Even one line is a win today.")).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Start a quick check-in" })
+      ).toHaveAttribute("href", "/log");
+    });
   });
 
   it("shows loading state initially", () => {
