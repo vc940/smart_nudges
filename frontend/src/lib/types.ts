@@ -50,6 +50,10 @@ export interface InAppNudge {
     path: string;
   };
   generated_at: string;
+  policy?: {
+    framing: "recovery";
+    rewritten: boolean;
+  };
 }
 
 export interface InAppNudgeResponse {

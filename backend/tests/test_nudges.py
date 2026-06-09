@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 
 from app import storage
+from app.models.nudge import InAppNudge, NudgeCta
+from app.services.nudges import apply_in_app_policy_guardrails
 
 class TestInAppNudge:
     def test_returns_empty_nudge_when_user_has_no_entries(self, client: TestClient):
@@ -208,3 +210,46 @@ class TestInAppNudge:
         nudge = resp.json()["nudge"]
         assert nudge is not None
         assert nudge["id"] == "in-app-lapsing-restart"
+
+    def test_rewrites_guilt_framed_in_app_copy_before_delivery(self):
+        unsafe = InAppNudge(
+            id="unsafe-test",
+            channel="in_app",
+            segment="casual",
+            title="Don't lose your streak",
+            message="You missed two days already; don't fail again.",
+            cta=NudgeCta(label="Fix it now", path="/log"),
+            generated_at=datetime.now(timezone.utc),
+        )
+
+        safe = apply_in_app_policy_guardrails(unsafe)
+        assert safe.policy is not None
+        assert safe.policy.framing == "recovery"
+        assert safe.policy.rewritten is True
+        assert "lose" not in safe.title.lower()
+        assert "fail" not in safe.message.lower()
+        assert "missed" not in safe.message.lower()
+
+
+class TestOutboundNudge:
+    def test_returns_null_outbound_nudge_when_user_has_no_entries(self, client: TestClient):
+        resp = client.get("/api/nudges/outbound")
+        assert resp.status_code == 200
+        assert resp.json() == {"nudge": None}
+
+    def test_limits_outbound_nudges_to_one_per_day(self, client: TestClient):
+        client.post(
+            "/api/entries",
+            json={"mood": 4, "energy": 6, "note": "a check-in", "tags": ["deep-work"]},
+        )
+
+        first = client.get("/api/nudges/outbound")
+        assert first.status_code == 200
+        first_nudge = first.json()["nudge"]
+        assert first_nudge is not None
+        assert first_nudge["channel"] == "outbound"
+        assert first_nudge["policy"]["framing"] == "recovery"
+
+        second = client.get("/api/nudges/outbound")
+        assert second.status_code == 200
+        assert second.json() == {"nudge": None}

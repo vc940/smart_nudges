@@ -59,6 +59,7 @@ export default function Dashboard() {
       : null;
   const isEarlyInsightNudge = nudge?.id === "in-app-early-insight";
   const isWeekOneHabitNudge = nudge?.id.startsWith("in-app-habit-day-") ?? false;
+  const isRecoveryFraming = nudge?.policy?.framing === "recovery";
 
   return (
     <div className="space-y-6">
@@ -80,6 +81,11 @@ export default function Dashboard() {
           {isWeekOneHabitNudge ? (
             <p className="text-xs font-semibold uppercase tracking-wide text-pulse-700">
               Week 1 habit prompt
+            </p>
+          ) : null}
+          {isRecoveryFraming ? (
+            <p className="text-xs font-semibold uppercase tracking-wide text-pulse-700">
+              Recovery framing
             </p>
           ) : null}
           <p className="text-sm font-semibold text-pulse-900">{nudge.title}</p>

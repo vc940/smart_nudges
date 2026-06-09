@@ -4,9 +4,19 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from ..models.entry import Entry
-from ..models.nudge import InAppNudge, NudgeCta
+from ..models.nudge import InAppNudge, NudgeCta, NudgePolicy, OutboundNudge
 
 BehaviorSegment = Literal["engaged", "casual", "lapsing"]
+_UNSAFE_FRAGMENTS = (
+    "don't lose",
+    "lose your",
+    "missed",
+    "fail",
+    "failing",
+    "too late",
+    "should have",
+    "behind",
+)
 
 
 def qualifies_for_early_insight(entries: list[Entry]) -> bool:
@@ -144,4 +154,72 @@ def build_in_app_nudge(segment: BehaviorSegment, now: datetime | None = None) ->
         message="One small reflection can shift your next hour.",
         cta=NudgeCta(label="Log again", path="/log"),
         generated_at=now,
+    )
+
+
+def choose_in_app_nudge(entries: list[Entry], now: datetime | None = None) -> InAppNudge:
+    if now is None:
+        now = datetime.now(timezone.utc)
+
+    segment = classify_behavior_segment(entries, now=now)
+    if qualifies_for_early_insight(entries):
+        return build_early_insight_nudge(segment, now=now)
+
+    habit_day = get_habit_window_day(entries, now=now)
+    if habit_day is not None:
+        return build_day_one_to_seven_habit_nudge(segment, day_number=habit_day, now=now)
+
+    return build_in_app_nudge(segment, now=now)
+
+
+def _has_unsafe_framing(text: str) -> bool:
+    lowered = text.lower()
+    return any(fragment in lowered for fragment in _UNSAFE_FRAGMENTS)
+
+
+def apply_in_app_policy_guardrails(nudge: InAppNudge) -> InAppNudge:
+    if _has_unsafe_framing(f"{nudge.title} {nudge.message}"):
+        return nudge.model_copy(
+            update={
+                "title": "Small reset, still on track",
+                "message": "A gentle restart today is enough. One short check-in helps you reconnect.",
+                "policy": NudgePolicy(framing="recovery", rewritten=True),
+            }
+        )
+
+    return nudge.model_copy(
+        update={"policy": NudgePolicy(framing="recovery", rewritten=False)}
+    )
+
+
+def build_outbound_nudge_from_in_app(
+    in_app: InAppNudge, now: datetime | None = None
+) -> OutboundNudge:
+    if now is None:
+        now = datetime.now(timezone.utc)
+
+    outbound_id = in_app.id.replace("in-app", "outbound", 1)
+    return OutboundNudge(
+        id=outbound_id,
+        channel="outbound",
+        segment=in_app.segment,
+        title=in_app.title,
+        message=in_app.message,
+        cta=in_app.cta,
+        generated_at=now,
+    )
+
+
+def apply_outbound_policy_guardrails(nudge: OutboundNudge) -> OutboundNudge:
+    if _has_unsafe_framing(f"{nudge.title} {nudge.message}"):
+        return nudge.model_copy(
+            update={
+                "title": "Small reset, still on track",
+                "message": "A gentle restart today is enough. One short check-in helps you reconnect.",
+                "policy": NudgePolicy(framing="recovery", rewritten=True),
+            }
+        )
+
+    return nudge.model_copy(
+        update={"policy": NudgePolicy(framing="recovery", rewritten=False)}
     )

@@ -1,10 +1,11 @@
-"""File-based JSON storage for entries.
+"""File-based JSON storage for entries and nudge deliveries.
 
 All data is stored in `.data/entries.json` as a JSON array.
 This is intentionally simple — no database, no ORM.
 """
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -12,12 +13,15 @@ from .models.entry import Entry
 
 DATA_DIR = Path(__file__).parent.parent / ".data"
 ENTRIES_FILE = DATA_DIR / "entries.json"
+OUTBOUND_NUDGES_FILE = DATA_DIR / "outbound_nudges.json"
 
 
 def _ensure_data_dir():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     if not ENTRIES_FILE.exists():
         ENTRIES_FILE.write_text("[]", encoding="utf-8")
+    if not OUTBOUND_NUDGES_FILE.exists():
+        OUTBOUND_NUDGES_FILE.write_text("[]", encoding="utf-8")
 
 
 def _read_all() -> list[dict]:
@@ -71,3 +75,38 @@ def delete_entry(entry_id: str) -> bool:
         return False
     _write_all(updated)
     return True
+
+
+def _read_outbound_nudge_log() -> list[str]:
+    _ensure_data_dir()
+    raw = OUTBOUND_NUDGES_FILE.read_text(encoding="utf-8")
+    return json.loads(raw)
+
+
+def _write_outbound_nudge_log(sent_at_iso: list[str]):
+    _ensure_data_dir()
+    OUTBOUND_NUDGES_FILE.write_text(
+        json.dumps(sent_at_iso, indent=2), encoding="utf-8"
+    )
+
+
+def record_outbound_nudge_delivery(now: datetime | None = None):
+    if now is None:
+        now = datetime.now(timezone.utc)
+    sent = _read_outbound_nudge_log()
+    sent.append(now.isoformat())
+    _write_outbound_nudge_log(sent)
+
+
+def outbound_nudge_sent_today(now: datetime | None = None) -> bool:
+    if now is None:
+        now = datetime.now(timezone.utc)
+
+    today = now.date()
+    for sent_at in _read_outbound_nudge_log():
+        sent_timestamp = datetime.fromisoformat(sent_at)
+        if sent_timestamp.tzinfo is None:
+            sent_timestamp = sent_timestamp.replace(tzinfo=timezone.utc)
+        if sent_timestamp.astimezone(timezone.utc).date() == today:
+            return True
+    return False

@@ -151,6 +151,28 @@ describe("Dashboard", () => {
     });
   });
 
+  it("renders recovery framing marker for policy-compliant nudges", async () => {
+    mockInAppNudge.mockResolvedValue({
+      nudge: {
+        id: "in-app-casual-consistency",
+        channel: "in_app",
+        segment: "casual",
+        title: "Keep your rhythm warm",
+        message: "A 60-second check-in today makes tomorrow easier.",
+        cta: { label: "Log again", path: "/log" },
+        generated_at: "2026-06-10T00:00:00Z",
+        policy: { framing: "recovery", rewritten: false },
+      },
+    });
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByText("Recovery framing")).toBeInTheDocument();
+      expect(screen.getByText("Keep your rhythm warm")).toBeInTheDocument();
+    });
+  });
+
   it("shows loading state initially", () => {
     mockInAppNudge.mockResolvedValue({ nudge: null });
     renderDashboard();
