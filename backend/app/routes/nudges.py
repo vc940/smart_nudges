@@ -3,7 +3,12 @@
 from fastapi import APIRouter
 
 from ..models.nudge import InAppNudgeResponse
-from ..services.nudges import build_in_app_nudge, classify_behavior_segment
+from ..services.nudges import (
+    build_early_insight_nudge,
+    build_in_app_nudge,
+    classify_behavior_segment,
+    qualifies_for_early_insight,
+)
 from ..storage import list_entries
 
 router = APIRouter()
@@ -16,4 +21,7 @@ def get_in_app_nudge() -> InAppNudgeResponse:
         return InAppNudgeResponse(nudge=None)
 
     segment = classify_behavior_segment(entries)
+    if qualifies_for_early_insight(entries):
+        return InAppNudgeResponse(nudge=build_early_insight_nudge(segment))
+
     return InAppNudgeResponse(nudge=build_in_app_nudge(segment))

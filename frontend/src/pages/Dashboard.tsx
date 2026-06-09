@@ -57,6 +57,7 @@ export default function Dashboard() {
             10
         ) / 10
       : null;
+  const isEarlyInsightNudge = nudge?.id === "in-app-early-insight";
 
   return (
     <div className="space-y-6">
@@ -70,6 +71,11 @@ export default function Dashboard() {
 
       {nudge ? (
         <div className="rounded-xl border border-pulse-200 bg-pulse-50 p-4">
+          {isEarlyInsightNudge ? (
+            <p className="text-xs font-semibold uppercase tracking-wide text-pulse-700">
+              Mini insight
+            </p>
+          ) : null}
           <p className="text-sm font-semibold text-pulse-900">{nudge.title}</p>
           <p className="mt-1 text-sm text-pulse-800">{nudge.message}</p>
           <Link

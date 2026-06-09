@@ -60,3 +60,76 @@ class TestInAppNudge:
         assert nudge["segment"] == "lapsing"
         assert nudge["title"] == "Welcome back, no pressure"
         assert "Even one line is a win today." in nudge["message"]
+
+    def test_returns_safe_fallback_when_three_logs_are_same_day(self, client: TestClient):
+        created_ids: list[str] = []
+        for i in range(3):
+            create_resp = client.post(
+                "/api/entries",
+                json={
+                    "mood": 3,
+                    "energy": 4,
+                    "note": f"same-day-{i}",
+                    "tags": ["stress"],
+                },
+            )
+            created_ids.append(create_resp.json()["id"])
+
+        raw = storage._read_all()
+        now = datetime.now(timezone.utc)
+        same_day_times = [
+            now - timedelta(hours=1),
+            now - timedelta(hours=2),
+            now - timedelta(hours=3),
+        ]
+        for idx, entry_id in enumerate(created_ids):
+            for entry in raw:
+                if entry["id"] == entry_id:
+                    entry["timestamp"] = same_day_times[idx].isoformat()
+                    break
+        storage._write_all(raw)
+
+        resp = client.get("/api/nudges/in-app")
+        assert resp.status_code == 200
+        nudge = resp.json()["nudge"]
+        assert nudge is not None
+        assert nudge["id"] == "in-app-checkin-reframe"
+        assert "insight" not in nudge["message"].lower()
+
+    def test_returns_early_insight_only_after_three_logs_across_two_days(
+        self, client: TestClient
+    ):
+        created_ids: list[str] = []
+        for i in range(3):
+            create_resp = client.post(
+                "/api/entries",
+                json={
+                    "mood": 4,
+                    "energy": 6,
+                    "note": f"threshold-{i}",
+                    "tags": ["deep-work"],
+                },
+            )
+            created_ids.append(create_resp.json()["id"])
+
+        raw = storage._read_all()
+        now = datetime.now(timezone.utc)
+        threshold_times = [
+            now - timedelta(hours=3),
+            now - timedelta(days=1, hours=2),
+            now - timedelta(days=1, hours=5),
+        ]
+        for idx, entry_id in enumerate(created_ids):
+            for entry in raw:
+                if entry["id"] == entry_id:
+                    entry["timestamp"] = threshold_times[idx].isoformat()
+                    break
+        storage._write_all(raw)
+
+        resp = client.get("/api/nudges/in-app")
+        assert resp.status_code == 200
+        nudge = resp.json()["nudge"]
+        assert nudge is not None
+        assert nudge["id"] == "in-app-early-insight"
+        assert nudge["segment"] == "engaged"
+        assert "3 check-ins across 2 days" in nudge["message"]

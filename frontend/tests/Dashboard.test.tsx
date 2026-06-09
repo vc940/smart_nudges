@@ -92,6 +92,36 @@ describe("Dashboard", () => {
     });
   });
 
+  it("renders mini-insight treatment for early insight nudges", async () => {
+    mockInAppNudge.mockResolvedValue({
+      nudge: {
+        id: "in-app-early-insight",
+        channel: "in_app",
+        segment: "engaged",
+        title: "Early pattern spotted",
+        message: "You already have 3 check-ins across 2 days—nice momentum to build on.",
+        cta: { label: "See your trend", path: "/insights" },
+        generated_at: "2026-06-10T00:00:00Z",
+      },
+    });
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByText("Mini insight")).toBeInTheDocument();
+      expect(screen.getByText("Early pattern spotted")).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "You already have 3 check-ins across 2 days—nice momentum to build on."
+        )
+      ).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "See your trend" })).toHaveAttribute(
+        "href",
+        "/insights"
+      );
+    });
+  });
+
   it("shows loading state initially", () => {
     mockInAppNudge.mockResolvedValue({ nudge: null });
     renderDashboard();
