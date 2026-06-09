@@ -39,6 +39,22 @@ export interface TagsResponse {
   custom: string[];
 }
 
+export interface InAppNudge {
+  id: string;
+  channel: "in_app";
+  title: string;
+  message: string;
+  cta: {
+    label: string;
+    path: string;
+  };
+  generated_at: string;
+}
+
+export interface InAppNudgeResponse {
+  nudge: InAppNudge | null;
+}
+
 export const MOOD_EMOJIS: Record<number, string> = {
   1: "😢",
   2: "😕",

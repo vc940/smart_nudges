@@ -1,23 +1,31 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import CalendarHeatmap from "../components/CalendarHeatmap";
 import EntryCard from "../components/EntryCard";
 import TimelineChart from "../components/TimelineChart";
 import { api } from "../lib/api";
-import type { DailyStat, Entry, HeatmapDay } from "../lib/types";
+import type { DailyStat, Entry, HeatmapDay, InAppNudge } from "../lib/types";
 import { MOOD_EMOJIS } from "../lib/types";
 
 export default function Dashboard() {
   const [daily, setDaily] = useState<DailyStat[]>([]);
   const [heatmap, setHeatmap] = useState<HeatmapDay[]>([]);
   const [recent, setRecent] = useState<Entry[]>([]);
+  const [nudge, setNudge] = useState<InAppNudge | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    Promise.all([api.stats.daily(), api.stats.heatmap(), api.entries.list()])
-      .then(([d, h, e]) => {
+    Promise.all([
+      api.stats.daily(),
+      api.stats.heatmap(),
+      api.entries.list(),
+      api.nudges.inApp(),
+    ])
+      .then(([d, h, e, n]) => {
         setDaily(d);
         setHeatmap(h);
         setRecent(e.slice(0, 5));
+        setNudge(n.nudge);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -59,6 +67,19 @@ export default function Dashboard() {
           Your mood & energy at a glance
         </p>
       </div>
+
+      {nudge ? (
+        <div className="rounded-xl border border-pulse-200 bg-pulse-50 p-4">
+          <p className="text-sm font-semibold text-pulse-900">{nudge.title}</p>
+          <p className="mt-1 text-sm text-pulse-800">{nudge.message}</p>
+          <Link
+            className="mt-3 inline-flex text-sm font-semibold text-pulse-700 hover:text-pulse-800"
+            to={nudge.cta.path}
+          >
+            {nudge.cta.label}
+          </Link>
+        </div>
+      ) : null}
 
       {/* Today's summary cards */}
       <div className="grid grid-cols-3 gap-4">

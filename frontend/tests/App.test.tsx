@@ -17,6 +17,9 @@ vi.mock("../src/lib/api", () => ({
       delete: vi.fn().mockResolvedValue(undefined),
     },
     tags: vi.fn().mockResolvedValue({ predefined: [], custom: [] }),
+    nudges: {
+      inApp: vi.fn().mockResolvedValue({ nudge: null }),
+    },
   },
 }));
 

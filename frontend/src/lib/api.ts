@@ -3,6 +3,7 @@ import type {
   Entry,
   EntryCreate,
   HeatmapDay,
+  InAppNudgeResponse,
   TagsResponse,
   WeeklyStat,
 } from "./types";
@@ -45,4 +46,7 @@ export const api = {
     heatmap: () => request<HeatmapDay[]>("/stats/heatmap"),
   },
   tags: () => request<TagsResponse>("/tags"),
+  nudges: {
+    inApp: () => request<InAppNudgeResponse>("/nudges/in-app"),
+  },
 };

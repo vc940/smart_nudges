@@ -4,6 +4,7 @@ import json
 import random
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import TypedDict
 from uuid import uuid4
 
 DATA_DIR = Path(__file__).parent / ".data"
@@ -33,15 +34,26 @@ NOTES = [
 ]
 
 
-def generate_entries(days: int = 30, entries_per_day: tuple = (1, 4)) -> list[dict]:
-    entries = []
+class SeedEntry(TypedDict):
+    id: str
+    mood: int
+    energy: int
+    note: str | None
+    tags: list[str]
+    timestamp: str
+
+
+def generate_entries(
+    days: int = 30, entries_per_day: tuple[int, int] = (1, 4)
+) -> list[SeedEntry]:
+    entries: list[SeedEntry] = []
     now = datetime.now(timezone.utc)
 
     for day_offset in range(days, 0, -1):
         day = now - timedelta(days=day_offset)
         n_entries = random.randint(*entries_per_day)
 
-        for i in range(n_entries):
+        for _ in range(n_entries):
             hour = random.choice([8, 9, 10, 12, 13, 14, 15, 17, 18, 20, 21])
             minute = random.randint(0, 59)
             timestamp = day.replace(hour=hour, minute=minute, second=0, microsecond=0)
@@ -61,14 +73,16 @@ def generate_entries(days: int = 30, entries_per_day: tuple = (1, 4)) -> list[di
             if "meetings" in tags and len([t for t in tags if t == "meetings"]) > 0:
                 base_energy = max(1, base_energy - 1)
 
-            entries.append({
-                "id": str(uuid4()),
-                "mood": base_mood,
-                "energy": base_energy,
-                "note": random.choice(NOTES),
-                "tags": tags,
-                "timestamp": timestamp.isoformat(),
-            })
+            entries.append(
+                {
+                    "id": str(uuid4()),
+                    "mood": base_mood,
+                    "energy": base_energy,
+                    "note": random.choice(NOTES),
+                    "tags": tags,
+                    "timestamp": timestamp.isoformat(),
+                }
+            )
 
     entries.sort(key=lambda e: e["timestamp"])
     return entries
