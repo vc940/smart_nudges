@@ -233,6 +233,33 @@ describe("Dashboard", () => {
     });
   });
 
+  it("renders experiment treatment marker when nudge includes experiment metadata", async () => {
+    mockInAppNudge.mockResolvedValue({
+      nudge: {
+        id: "in-app-casual-consistency",
+        channel: "in_app",
+        segment: "casual",
+        title: "Keep your rhythm warm",
+        message: "A 60-second check-in today makes tomorrow easier.",
+        cta: { label: "Log again", path: "/log" },
+        generated_at: "2026-06-10T00:00:00Z",
+        experiment: {
+          holdout: false,
+          variant: "surprise_reward",
+          cohort_start: "2026-06-03",
+          evaluation_window_end: "2026-06-16",
+        },
+      },
+    });
+
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByText("Experiment: surprise_reward")).toBeInTheDocument();
+      expect(screen.getByText("Keep your rhythm warm")).toBeInTheDocument();
+    });
+  });
+
   it("shows loading state initially", () => {
     mockInAppNudge.mockResolvedValue({ nudge: null });
     renderDashboard();

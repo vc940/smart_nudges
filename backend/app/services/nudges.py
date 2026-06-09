@@ -5,9 +5,17 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from ..models.entry import Entry
-from ..models.nudge import InAppNudge, NudgeCta, NudgePolicy, OutboundNudge
+from ..models.nudge import (
+    Day7KpiRow,
+    InAppNudge,
+    NudgeCta,
+    NudgeExperiment,
+    NudgePolicy,
+    OutboundNudge,
+)
 
 BehaviorSegment = Literal["engaged", "casual", "lapsing"]
+ExperimentVariant = Literal["control", "surprise_reward"]
 _UNSAFE_FRAGMENTS = (
     "don't lose",
     "lose your",
@@ -21,6 +29,11 @@ _UNSAFE_FRAGMENTS = (
 _DEPTH_GUARDRAIL = 0.4  # target at least 40% weekly rich entries
 _SURPRISE_REWARD_RATE = 0.20  # 20% variable reinforcement rate
 _SURPRISE_REWARD_MIN_ENTRIES = 2  # minimum entries required to fire surprise reward
+_HOLDOUT_RATE = 0.2
+_EVALUATION_WINDOW_DAYS = 14
+_SEGMENTS: tuple[BehaviorSegment, ...] = ("engaged", "casual", "lapsing")
+_EXPERIMENT_VARIANTS: tuple[ExperimentVariant, ...] = ("control", "surprise_reward")
+_NON_HOLDOUT_VARIANTS: tuple[ExperimentVariant, ...] = ("control", "surprise_reward")
 
 
 def qualifies_for_early_insight(entries: list[Entry]) -> bool:
@@ -272,17 +285,21 @@ def choose_in_app_nudge(
     entries: list[Entry],
     now: datetime | None = None,
     surprise_rand_val: float | None = None,
+    segment_override: BehaviorSegment | None = None,
+    allow_surprise_reward: bool = True,
 ) -> InAppNudge:
     if now is None:
         now = datetime.now(timezone.utc)
 
-    segment = classify_behavior_segment(entries, now=now)
+    segment = segment_override or classify_behavior_segment(entries, now=now)
     if qualifies_for_early_insight(entries):
         return build_early_insight_nudge(segment, now=now)
 
     habit_day = get_habit_window_day(entries, now=now)
     if habit_day is not None:
-        if should_fire_surprise_reward(entries, now=now, rand_val=surprise_rand_val):
+        if allow_surprise_reward and should_fire_surprise_reward(
+            entries, now=now, rand_val=surprise_rand_val
+        ):
             return build_surprise_insight_nudge(segment, now=now)
         return build_day_one_to_seven_habit_nudge(segment, day_number=habit_day, now=now)
 
@@ -343,3 +360,146 @@ def apply_outbound_policy_guardrails(nudge: OutboundNudge) -> OutboundNudge:
     return nudge.model_copy(
         update={"policy": NudgePolicy(framing="recovery", rewritten=False)}
     )
+
+
+def build_experiment_assignment(
+    entries: list[Entry], now: datetime | None = None
+) -> dict:
+    if now is None:
+        now = datetime.now(timezone.utc)
+
+    cohort_start_date = min(entry.timestamp.date() for entry in entries)
+    evaluation_window_end = cohort_start_date + timedelta(days=_EVALUATION_WINDOW_DAYS - 1)
+    holdout = random.random() < _HOLDOUT_RATE
+
+    variants: dict[BehaviorSegment, ExperimentVariant] = {}
+    for segment in _SEGMENTS:
+        variants[segment] = random.choice(_EXPERIMENT_VARIANTS)
+
+    return {
+        "cohort_start": cohort_start_date.isoformat(),
+        "evaluation_window_end": evaluation_window_end.isoformat(),
+        "holdout": holdout,
+        "variants": variants,
+        "assigned_at": now.isoformat(),
+    }
+
+
+def build_nudge_experiment_metadata(
+    assignment: dict, segment: BehaviorSegment
+) -> NudgeExperiment:
+    if assignment["holdout"]:
+        return NudgeExperiment(
+            holdout=True,
+            variant="holdout",
+            cohort_start=assignment["cohort_start"],
+            evaluation_window_end=assignment["evaluation_window_end"],
+        )
+    return NudgeExperiment(
+        holdout=False,
+        variant=assignment["variants"][segment],
+        cohort_start=assignment["cohort_start"],
+        evaluation_window_end=assignment["evaluation_window_end"],
+    )
+
+
+def apply_experiment_metadata_to_in_app(
+    nudge: InAppNudge, assignment: dict, segment: BehaviorSegment
+) -> InAppNudge:
+    return nudge.model_copy(
+        update={"experiment": build_nudge_experiment_metadata(assignment, segment)}
+    )
+
+
+def apply_experiment_metadata_to_outbound(
+    nudge: OutboundNudge, assignment: dict, segment: BehaviorSegment
+) -> OutboundNudge:
+    return nudge.model_copy(
+        update={"experiment": build_nudge_experiment_metadata(assignment, segment)}
+    )
+
+
+def variant_for_segment(assignment: dict, segment: BehaviorSegment) -> ExperimentVariant:
+    variant = assignment["variants"][segment]
+    if variant == "surprise_reward":
+        return "surprise_reward"
+    return "control"
+
+
+def build_day7_kpi_rows(
+    entries: list[Entry],
+    assignment: dict | None,
+    telemetry_events: list[dict],
+) -> list[Day7KpiRow]:
+    if assignment is None:
+        return []
+
+    cohort_start = datetime.fromisoformat(assignment["cohort_start"]).date()
+    day7_date = cohort_start + timedelta(days=6)
+    retained_on_day7 = any(entry.timestamp.date() == day7_date for entry in entries)
+
+    counts: dict[str, dict[str, int]] = {
+        "control": {"in_app": 0, "outbound": 0},
+        "surprise_reward": {"in_app": 0, "outbound": 0},
+        "holdout": {"in_app": 0, "outbound": 0},
+    }
+    saw_holdout = False
+
+    for event in telemetry_events:
+        if event.get("cohort_start") != assignment["cohort_start"]:
+            continue
+        channel = event.get("channel")
+        variant = event.get("variant")
+        if variant not in counts:
+            continue
+        if channel in ("in_app", "outbound"):
+            counts[variant][channel] += 1
+        if event.get("holdout") is True:
+            saw_holdout = True
+
+    rows: list[Day7KpiRow] = []
+    if assignment["holdout"] or saw_holdout:
+        rows.append(
+            Day7KpiRow(
+                cohort_start=assignment["cohort_start"],
+                evaluation_window_end=assignment["evaluation_window_end"],
+                variant="holdout",
+                users=1,
+                day7_retained_users=1 if retained_on_day7 else 0,
+                day7_retention_rate=1.0 if retained_on_day7 else 0.0,
+                in_app_nudges=0,
+                outbound_nudges=0,
+            )
+        )
+        return rows
+
+    for variant in _NON_HOLDOUT_VARIANTS:
+        if counts[variant]["in_app"] == 0 and counts[variant]["outbound"] == 0:
+            continue
+        rows.append(
+            Day7KpiRow(
+                cohort_start=assignment["cohort_start"],
+                evaluation_window_end=assignment["evaluation_window_end"],
+                variant=variant,
+                users=1,
+                day7_retained_users=1 if retained_on_day7 else 0,
+                day7_retention_rate=1.0 if retained_on_day7 else 0.0,
+                in_app_nudges=counts[variant]["in_app"],
+                outbound_nudges=counts[variant]["outbound"],
+            )
+        )
+
+    if not rows:
+        rows.append(
+            Day7KpiRow(
+                cohort_start=assignment["cohort_start"],
+                evaluation_window_end=assignment["evaluation_window_end"],
+                variant=variant_for_segment(assignment, "casual"),
+                users=1,
+                day7_retained_users=1 if retained_on_day7 else 0,
+                day7_retention_rate=1.0 if retained_on_day7 else 0.0,
+                in_app_nudges=0,
+                outbound_nudges=0,
+            )
+        )
+    return rows

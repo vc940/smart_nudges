@@ -16,9 +16,30 @@ def _isolated_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     data_dir = tmp_path / ".data"
     entries_file = data_dir / "entries.json"
     outbound_nudges_file = data_dir / "outbound_nudges.json"
+    experiment_assignment_file = data_dir / "experiment_assignment.json"
+    nudge_telemetry_file = data_dir / "nudge_telemetry.json"
     monkeypatch.setattr(storage, "DATA_DIR", data_dir)
     monkeypatch.setattr(storage, "ENTRIES_FILE", entries_file)
     monkeypatch.setattr(storage, "OUTBOUND_NUDGES_FILE", outbound_nudges_file)
+    monkeypatch.setattr(storage, "EXPERIMENT_ASSIGNMENT_FILE", experiment_assignment_file)
+    monkeypatch.setattr(storage, "NUDGE_TELEMETRY_FILE", nudge_telemetry_file)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    experiment_assignment_file.write_text(
+        json.dumps(
+            {
+                "cohort_start": "1970-01-01",
+                "evaluation_window_end": "1970-01-14",
+                "holdout": False,
+                "variants": {
+                    "engaged": "control",
+                    "casual": "surprise_reward",
+                    "lapsing": "control",
+                },
+                "assigned_at": "1970-01-01T00:00:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
 
 
 @pytest.fixture

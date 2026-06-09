@@ -62,6 +62,7 @@ export default function Dashboard() {
   const isDepthProtectionNudge = nudge?.id.startsWith("in-app-depth-prompt-") ?? false;
   const isSurpriseInsightNudge = nudge?.id === "in-app-surprise-insight";
   const isRecoveryFraming = nudge?.policy?.framing === "recovery";
+  const experimentVariant = nudge?.experiment?.variant;
 
   return (
     <div className="space-y-6">
@@ -98,6 +99,11 @@ export default function Dashboard() {
           {isRecoveryFraming ? (
             <p className="text-xs font-semibold uppercase tracking-wide text-pulse-700">
               Recovery framing
+            </p>
+          ) : null}
+          {experimentVariant ? (
+            <p className="text-xs font-semibold uppercase tracking-wide text-pulse-700">
+              Experiment: {experimentVariant}
             </p>
           ) : null}
           <p className="text-sm font-semibold text-pulse-900">{nudge.title}</p>

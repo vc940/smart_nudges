@@ -14,6 +14,8 @@ from .models.entry import Entry
 DATA_DIR = Path(__file__).parent.parent / ".data"
 ENTRIES_FILE = DATA_DIR / "entries.json"
 OUTBOUND_NUDGES_FILE = DATA_DIR / "outbound_nudges.json"
+EXPERIMENT_ASSIGNMENT_FILE = DATA_DIR / "experiment_assignment.json"
+NUDGE_TELEMETRY_FILE = DATA_DIR / "nudge_telemetry.json"
 
 
 def _ensure_data_dir():
@@ -22,6 +24,10 @@ def _ensure_data_dir():
         ENTRIES_FILE.write_text("[]", encoding="utf-8")
     if not OUTBOUND_NUDGES_FILE.exists():
         OUTBOUND_NUDGES_FILE.write_text("[]", encoding="utf-8")
+    if not EXPERIMENT_ASSIGNMENT_FILE.exists():
+        EXPERIMENT_ASSIGNMENT_FILE.write_text("{}", encoding="utf-8")
+    if not NUDGE_TELEMETRY_FILE.exists():
+        NUDGE_TELEMETRY_FILE.write_text("[]", encoding="utf-8")
 
 
 def _read_all() -> list[dict]:
@@ -110,3 +116,32 @@ def outbound_nudge_sent_today(now: datetime | None = None) -> bool:
         if sent_timestamp.astimezone(timezone.utc).date() == today:
             return True
     return False
+
+
+def get_experiment_assignment() -> Optional[dict]:
+    _ensure_data_dir()
+    raw = EXPERIMENT_ASSIGNMENT_FILE.read_text(encoding="utf-8")
+    payload = json.loads(raw)
+    if not payload:
+        return None
+    return payload
+
+
+def save_experiment_assignment(assignment: dict):
+    _ensure_data_dir()
+    EXPERIMENT_ASSIGNMENT_FILE.write_text(
+        json.dumps(assignment, indent=2), encoding="utf-8"
+    )
+
+
+def list_nudge_telemetry() -> list[dict]:
+    _ensure_data_dir()
+    raw = NUDGE_TELEMETRY_FILE.read_text(encoding="utf-8")
+    return json.loads(raw)
+
+
+def record_nudge_telemetry(event: dict):
+    events = list_nudge_telemetry()
+    events.append(event)
+    _ensure_data_dir()
+    NUDGE_TELEMETRY_FILE.write_text(json.dumps(events, indent=2), encoding="utf-8")

@@ -54,6 +54,12 @@ export interface InAppNudge {
     framing: "recovery";
     rewritten: boolean;
   };
+  experiment?: {
+    holdout: boolean;
+    variant: "control" | "surprise_reward" | "holdout";
+    cohort_start: string;
+    evaluation_window_end: string;
+  };
 }
 
 export interface InAppNudgeResponse {

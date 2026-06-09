@@ -241,6 +241,52 @@ class TestInAppNudge:
         assert "fail" not in safe.message.lower()
         assert "missed" not in safe.message.lower()
 
+    def test_persists_experiment_assignment_across_sessions(self, client: TestClient):
+        storage.save_experiment_assignment({})
+        client.post("/api/entries", json={"mood": 3, "energy": 5, "note": "", "tags": []})
+
+        with patch(
+            "app.services.nudges.random.random",
+            side_effect=[0.9, 0.2, 0.8, 0.8],
+        ):
+            first = client.get("/api/nudges/in-app")
+
+        assert first.status_code == 200
+        first_nudge = first.json()["nudge"]
+        assert first_nudge is not None
+        assert first_nudge["experiment"]["holdout"] is False
+        first_variant = first_nudge["experiment"]["variant"]
+
+        with patch(
+            "app.services.nudges.random.random",
+            side_effect=[0.1, 0.9, 0.9, 0.9],
+        ):
+            second = client.get("/api/nudges/in-app")
+
+        assert second.status_code == 200
+        second_nudge = second.json()["nudge"]
+        assert second_nudge is not None
+        assert second_nudge["experiment"]["variant"] == first_variant
+        assert second_nudge["experiment"]["holdout"] is False
+
+    def test_persistent_holdout_suppresses_nudges(self, client: TestClient):
+        storage.save_experiment_assignment({})
+        client.post("/api/entries", json={"mood": 3, "energy": 5, "note": "", "tags": []})
+
+        with patch("app.services.nudges.random.random", return_value=0.0):
+            first = client.get("/api/nudges/in-app")
+        assert first.status_code == 200
+        assert first.json() == {"nudge": None}
+
+        with patch("app.services.nudges.random.random", return_value=0.9):
+            second = client.get("/api/nudges/in-app")
+            outbound = client.get("/api/nudges/outbound")
+
+        assert second.status_code == 200
+        assert second.json() == {"nudge": None}
+        assert outbound.status_code == 200
+        assert outbound.json() == {"nudge": None}
+
 
 class TestOutboundNudge:
     def test_returns_null_outbound_nudge_when_user_has_no_entries(self, client: TestClient):
@@ -264,6 +310,50 @@ class TestOutboundNudge:
         second = client.get("/api/nudges/outbound")
         assert second.status_code == 200
         assert second.json() == {"nudge": None}
+
+    def test_day7_kpi_telemetry_endpoint_groups_by_variant(self, client: TestClient):
+        storage.save_experiment_assignment({})
+        first = client.post("/api/entries", json={"mood": 3, "energy": 5, "note": "", "tags": []})
+        second = client.post(
+            "/api/entries",
+            json={"mood": 4, "energy": 6, "note": "day7 retained", "tags": ["deep-work"]},
+        )
+        first_id = first.json()["id"]
+        second_id = second.json()["id"]
+
+        now = datetime.now(timezone.utc)
+        raw = storage._read_all()
+        for entry in raw:
+            if entry["id"] == first_id:
+                entry["timestamp"] = (now - timedelta(days=6, hours=1)).isoformat()
+            if entry["id"] == second_id:
+                entry["timestamp"] = (now - timedelta(hours=2)).isoformat()
+        storage._write_all(raw)
+
+        with patch(
+            "app.services.nudges.random.random",
+            side_effect=[0.9, 0.9, 0.9, 0.9, 0.9, 0.9],
+        ):
+            in_app = client.get("/api/nudges/in-app")
+            outbound = client.get("/api/nudges/outbound")
+
+        assert in_app.status_code == 200
+        assert in_app.json()["nudge"] is not None
+        assert outbound.status_code == 200
+
+        telemetry = client.get("/api/nudges/telemetry/day7")
+        assert telemetry.status_code == 200
+        payload = telemetry.json()
+        assert payload["window_days"] == 14
+        assert len(payload["rows"]) >= 1
+
+        matching_rows = [r for r in payload["rows"] if r["variant"] != "holdout"]
+        assert matching_rows
+        row = matching_rows[0]
+        assert row["cohort_start"] == (now - timedelta(days=6)).date().isoformat()
+        assert row["users"] >= 1
+        assert row["day7_retained_users"] in (0, 1)
+        assert 0 <= row["day7_retention_rate"] <= 1
 
 
 def _make_entry(
